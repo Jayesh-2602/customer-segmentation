@@ -1,65 +1,39 @@
-# Data Cleaning & Transformation Audit Log
+# Data Cleaning & Sequential Transformation Funnel
 
 **Dataset:** UCI Online Retail II  
-**Generated:** 2026-08-18 11:32:58  
-**Output Target:** `data/processed/cleaned_retail.parquet`
+**Generated:** 2026-08-18 11:35:25  
+**Output Targets:**
+1. **Store-Level Commercial Transactions:** `data/processed/cleaned_retail_all.parquet` (1,027,016 rows)
+2. **Customer-Attributed Transactions:** `data/processed/cleaned_retail.parquet` (797,815 rows)
 
 ---
 
-## 1. Executive Summary & Row Attrition Waterfall
+## 1. Sequential Cleaning Funnel (No Double-Counting)
 
-* **Raw Input Records:** 1,067,371 rows
-* **Final Cleaned Records:** 797,815 rows (74.75% retained)
-* **Analyzable Unique Customers:** 5,939
-* **Regular Purchase Records:** 779,425 (97.69%)
-* **Cancellation / Return Records:** 18,390 (2.31%)
-* **Total Net Processed Revenue:** £16,289,991.29
+Each step below is applied sequentially to the output of the preceding step, ensuring mutually exclusive, non-overlapping row counts.
 
----
-
-## 2. Transformation Step Audit Trail
-
-| Step | Rows Before | Rows After | Rows Excluded | Step Attrition (%) | Cumulative Attrition (%) | Business Justification |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1. Deduplication | 1,067,371 | 1,033,036 | 34,335 | 3.22% | 3.22% | Eliminate identical transaction lines resulting from batch upload or transmission retries. |
-| 2. Customer ID Filter | 1,033,036 | 797,885 | 235,151 | 22.76% | 25.25% | Customer analytics (RFM segmentation, churn prediction, cohort retention) strictly requires a verified customer key. |
-| 3. Valid Price Filter (Price > 0) | 797,885 | 797,815 | 70 | 0.01% | 25.25% | Remove administrative corrections, giveaways, postage fee reversals, and bad debt adjustments with non-positive prices. |
-| 4. Quantity/Cancellation Consistency | 797,815 | 797,815 | 0 | 0.00% | 25.25% | Enforce business invariant: positive quantity for regular sales; negative quantity for cancellation/return records. |
+| Funnel Step | Input Rows | Output Rows | Excluded Rows | Step Attrition (%) | Cumulative Retained (%) | Target Scope | Business Justification |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1. Deduplication | 1,067,371 | 1,033,036 | 34,335 | 3.22% | 96.78% | **All Transactions** | Eliminates identical transaction lines caused by batch upload retries. |
+| 2. Valid Price Filter (Price > 0) | 1,033,036 | 1,027,017 | 6,019 | 0.58% | 96.22% | **All Transactions** | Excludes administrative adjustments, giveaways, postage reversals, and bad debt writes. |
+| 3. Quantity/Cancellation Consistency | 1,027,017 | 1,027,016 | 1 | 0.00% | 96.22% | **All Transactions** | Preserves valid positive sales and negative returns (C-invoices); filters 0-quantity rows. |
+| 4. Customer ID Filter (Customer Analytics) | 1,027,016 | 797,815 | 229,201 | 22.32% | 74.75% | **Customer Pipeline Only** | Required for customer RFM clustering, churn modeling, cohort retention, and A/B testing. |
 
 ---
 
-## 3. Treatment of Business-Critical Edge Cases
+## 2. Scope & Dataset Partitioning Architecture
 
-### A. Missing Customer IDs (Guest Checkout / Aggregated Invoices)
-* **Impact:** 235,934 duplicate-pruned rows (22.84%) lacked a customer identifier.
-* **Decision:** Excluded from customer-level behavioral pipelines (RFM segmentation, churn prediction, cohort retention).
-* **Justification:** Without a customer key, individual transaction histories, recency, and retention dynamics cannot be mathematically attributed.
-
-### B. Cancellations & Returns (Invoices Starting with 'C')
-* **Impact:** 18,390 rows (2.31% of cleaned data).
-* **Decision:** Preserved in the transaction dataset with `is_cancellation = True` and signed `total_amount = Quantity * Price` (negative value).
-* **Justification:**
-  1. *Financial Integrity:* Ensures customer monetary value ($M$) reflects true net revenue, preventing revenue overstatement.
-  2. *Behavioral Signal:* Return frequency is a high-value predictor for customer dissatisfaction and churn modeling.
-
-### C. Zero and Negative Unit Prices
-* **Impact:** Rows with `Price <= 0` (sample codes: `AMAZON FEE`, `Adjust bad debt`, `Manual`).
-* **Decision:** Excluded from analytical transactions.
-* **Justification:** These represent non-commercial accounting adjustments, inventory write-offs, or system errors rather than legitimate customer purchases.
+| Dataset Layer | Row Count | Net Revenue (£) | Unique Customers | Analytical Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| **Store-Level Commercial Dataset** (`cleaned_retail_all.parquet`) | **1,027,016** | **£17,998,397.02** | N/A (includes guests) | Overall company revenue trends, country market share, macro monthly order volumes |
+| **Customer-Attributed Dataset** (`cleaned_retail.parquet`) | **797,815** | **£14,874,629.74** | **5,837** | Customer RFM segmentation, KMeans clustering, cohort retention matrix, churn prediction, A/B retention testing |
 
 ---
 
-## 4. Final Output Schema
+## 3. Treatment of Cancellations & Returns (19,104 Invoices)
 
-| Field Name | Type | Description |
-| :--- | :--- | :--- |
-| `Invoice` | `string` | Unique invoice transaction code |
-| `StockCode` | `string` | Product SKU identifier |
-| `Description` | `string` | Standardized product title |
-| `Quantity` | `int64` | Units purchased (positive) or returned (negative) |
-| `InvoiceDate` | `timestamp[ns]` | Timestamp of transaction |
-| `Price` | `float64` | Unit price in GBP (£) |
-| `Customer ID` | `string` | Unique customer entity identifier |
-| `Country` | `string` | Billing/shipping destination country |
-| `is_cancellation` | `boolean` | Flag for return/cancellation event |
-| `total_amount` | `float64` | Net financial line value in GBP (£) |
+* **Behavior:** Invoices starting with `C` or with negative quantities represent product returns and order cancellations.
+* **Treatment:** These rows are **NOT** dropped. They are preserved with `is_cancellation = True` and signed `total_amount = Quantity * Price` (negative value).
+* **Rationale:**
+  1. *Financial Accuracy:* Correctly offsets gross spend, ensuring true net revenue (£17.99M store-level, £14.87M customer-level).
+  2. *Predictive Churn Signal:* Return frequency and cancellation rate provide critical feature signals for customer dissatisfaction in CatBoost churn modeling.

@@ -1,5 +1,5 @@
 -- SQL Schema Definition for Customer Analytics (DuckDB)
--- Dimensional Star Schema
+-- Dimensional Star Schema (Supporting both Store-Wide & Customer-Attributed Layers)
 
 -- 1. Date Dimension
 CREATE OR REPLACE TABLE dim_date AS
@@ -19,19 +19,18 @@ SELECT
     CASE WHEN EXTRACT(DOW FROM full_date) IN (0, 6) THEN TRUE ELSE FALSE END AS is_weekend
 FROM date_spine;
 
--- 2. Product Dimension
+-- 2. Product Dimension (from all valid commercial transactions)
 CREATE OR REPLACE TABLE dim_products AS
 SELECT
     StockCode AS stock_code,
-    -- Select the most frequently occurring description for each stock code
     MODE(Description) AS description,
     MEDIAN(Price) AS typical_unit_price,
     SUM(CASE WHEN NOT is_cancellation THEN Quantity ELSE 0 END) AS total_units_sold,
     COUNT(DISTINCT Invoice) AS total_invoices_included
-FROM raw_cleaned_retail
+FROM raw_cleaned_retail_all
 GROUP BY StockCode;
 
--- 3. Customer Dimension
+-- 3. Customer Dimension (from customer-attributed transactions)
 CREATE OR REPLACE TABLE dim_customers AS
 SELECT
     "Customer ID" AS customer_id,
@@ -44,7 +43,7 @@ SELECT
 FROM raw_cleaned_retail
 GROUP BY "Customer ID";
 
--- 4. Transaction Fact Table
+-- 4. Customer Transaction Fact Table (Verified Customer IDs: 797,815 rows)
 CREATE OR REPLACE TABLE fact_transactions AS
 SELECT
     Invoice AS invoice_no,
@@ -58,3 +57,19 @@ SELECT
     ROUND(total_amount, 2) AS total_amount,
     is_cancellation
 FROM raw_cleaned_retail;
+
+-- 5. Store-Wide Transaction Fact Table (All Commercial Invoices including Guests: 1,027,016 rows)
+CREATE OR REPLACE TABLE fact_store_transactions AS
+SELECT
+    Invoice AS invoice_no,
+    COALESCE(CAST("Customer ID" AS VARCHAR), 'GUEST') AS customer_id,
+    StockCode AS stock_code,
+    Country AS country,
+    InvoiceDate AS invoice_timestamp,
+    CAST(InvoiceDate AS DATE) AS invoice_date,
+    STRFTIME(InvoiceDate, '%Y%m%d')::INTEGER AS date_key,
+    Quantity AS quantity,
+    Price AS unit_price,
+    ROUND(total_amount, 2) AS total_amount,
+    is_cancellation
+FROM raw_cleaned_retail_all;

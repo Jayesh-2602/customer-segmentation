@@ -3,8 +3,9 @@ Phase 2: DuckDB SQL Pipeline & Relational Modeling
 Module: src/sql_pipeline.py
 
 Builds a high-performance dimensional star schema in DuckDB,
-loads cleaned transaction logs, and executes analytical queries
-(Cohort Retention Matrix, RFM aggregation, Revenue trends).
+supporting both:
+1. Store-Wide Commercial Analytics (fact_store_transactions: 1,027,016 rows)
+2. Customer-Attributed Analytics (fact_transactions: 797,815 rows)
 """
 
 import os
@@ -13,7 +14,8 @@ import pandas as pd
 
 
 def build_duckdb_warehouse(
-    parquet_path: str = "data/processed/cleaned_retail.parquet",
+    customer_parquet_path: str = "data/processed/cleaned_retail.parquet",
+    store_parquet_path: str = "data/processed/cleaned_retail_all.parquet",
     db_path: str = "data/retail.duckdb",
     schema_sql_path: str = "sql/schema.sql"
 ) -> duckdb.DuckDBPyConnection:
@@ -23,11 +25,10 @@ def build_duckdb_warehouse(
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     con = duckdb.connect(database=db_path)
     
-    print(f"[Phase 2] Loading parquet data from {parquet_path} into DuckDB view...")
-    # Register view on cleaned parquet
-    con.execute(f"CREATE OR REPLACE VIEW raw_cleaned_retail AS SELECT * FROM read_parquet('{parquet_path}')")
+    print(f"[Phase 2] Loading customer parquet ({customer_parquet_path}) and store parquet ({store_parquet_path})...")
+    con.execute(f"CREATE OR REPLACE VIEW raw_cleaned_retail AS SELECT * FROM read_parquet('{customer_parquet_path}')")
+    con.execute(f"CREATE OR REPLACE VIEW raw_cleaned_retail_all AS SELECT * FROM read_parquet('{store_parquet_path}')")
     
-    # Read and execute schema DDL
     print(f"[Phase 2] Executing dimensional schema DDL from {schema_sql_path}...")
     with open(schema_sql_path, "r", encoding="utf-8") as f:
         schema_sql = f.read()
@@ -38,24 +39,25 @@ def build_duckdb_warehouse(
     dim_cust_count = con.execute("SELECT COUNT(*) FROM dim_customers").fetchone()[0]
     dim_prod_count = con.execute("SELECT COUNT(*) FROM dim_products").fetchone()[0]
     dim_date_count = con.execute("SELECT COUNT(*) FROM dim_date").fetchone()[0]
-    fact_trans_count = con.execute("SELECT COUNT(*) FROM fact_transactions").fetchone()[0]
+    fact_cust_count = con.execute("SELECT COUNT(*) FROM fact_transactions").fetchone()[0]
+    fact_store_count = con.execute("SELECT COUNT(*) FROM fact_store_transactions").fetchone()[0]
     
     print(f" -> dim_customers: {dim_cust_count:,} rows")
     print(f" -> dim_products: {dim_prod_count:,} rows")
     print(f" -> dim_date: {dim_date_count:,} rows")
-    print(f" -> fact_transactions: {fact_trans_count:,} rows")
+    print(f" -> fact_transactions (Customer): {fact_cust_count:,} rows")
+    print(f" -> fact_store_transactions (Store-Wide): {fact_store_count:,} rows")
     
     return con
 
 
 def run_analytical_queries(db_path: str = "data/retail.duckdb") -> dict:
     """
-    Executes core analytical SQL queries against the DuckDB dimensional model
-    and returns analytical summary DataFrames.
+    Executes core analytical SQL queries against the DuckDB dimensional model.
     """
     con = duckdb.connect(database=db_path, read_only=True)
     
-    # Query 1: Cohort Retention Matrix
+    # Query 1: Cohort Retention Matrix (Customer Level)
     cohort_query = """
     WITH customer_first_purchase AS (
         SELECT
@@ -93,9 +95,9 @@ def run_analytical_queries(db_path: str = "data/retail.duckdb") -> dict:
     ORDER BY a.cohort_month ASC, a.month_number ASC;
     """
     df_cohort = con.execute(cohort_query).df()
-    print(f"[Phase 2] Cohort retention query executed successfully ({len(df_cohort):,} cohort-month pairs).")
+    print(f"[Phase 2] Cohort retention query executed ({len(df_cohort):,} cohort-month cells).")
     
-    # Query 2: RFM Base Aggregation
+    # Query 2: RFM Aggregation (Customer Level)
     rfm_query = """
     WITH dataset_snapshot AS (
         SELECT MAX(invoice_date) + INTERVAL '1 day' AS snapshot_date
@@ -134,34 +136,51 @@ def run_analytical_queries(db_path: str = "data/retail.duckdb") -> dict:
     ORDER BY monetary_net_spend DESC;
     """
     df_rfm = con.execute(rfm_query).df()
-    print(f"[Phase 2] RFM aggregation query executed successfully ({len(df_rfm):,} customer profiles).")
+    print(f"[Phase 2] RFM aggregation query executed ({len(df_rfm):,} customer profiles).")
     
-    # Query 3: Monthly Trends
+    # Query 3: Store-Wide Monthly Trends
     trends_query = """
     SELECT
         STRFTIME(invoice_date, '%Y-%m') AS year_month,
         COUNT(DISTINCT invoice_no) AS total_invoices,
         COUNT(DISTINCT CASE WHEN NOT is_cancellation THEN invoice_no END) AS valid_orders,
         COUNT(DISTINCT CASE WHEN is_cancellation THEN invoice_no END) AS cancellation_orders,
-        COUNT(DISTINCT customer_id) AS active_customers,
+        COUNT(DISTINCT customer_id) AS active_customer_keys,
         ROUND(SUM(CASE WHEN NOT is_cancellation THEN total_amount ELSE 0 END), 2) AS gross_revenue,
         ROUND(SUM(CASE WHEN is_cancellation THEN ABS(total_amount) ELSE 0 END), 2) AS return_amount,
         ROUND(SUM(total_amount), 2) AS net_revenue,
         ROUND(SUM(total_amount) / NULLIF(COUNT(DISTINCT CASE WHEN NOT is_cancellation THEN invoice_no END), 0), 2) AS avg_order_value,
         ROUND(COUNT(DISTINCT CASE WHEN is_cancellation THEN invoice_no END) * 100.0 / NULLIF(COUNT(DISTINCT invoice_no), 0), 2) AS cancellation_invoice_pct
-    FROM fact_transactions
+    FROM fact_store_transactions
     GROUP BY STRFTIME(invoice_date, '%Y-%m')
     ORDER BY year_month ASC;
     """
     df_trends = con.execute(trends_query).df()
-    print(f"[Phase 2] Monthly trends query executed successfully ({len(df_trends)} monthly periods).")
+    print(f"[Phase 2] Store-wide monthly trends query executed ({len(df_trends)} monthly periods).")
+    
+    # Query 4: Store-Wide Country Breakdown
+    country_query = """
+    SELECT
+        country,
+        COUNT(DISTINCT invoice_no) AS total_orders,
+        ROUND(SUM(total_amount), 2) AS total_net_revenue,
+        ROUND(SUM(total_amount) * 100.0 / SUM(SUM(total_amount)) OVER(), 2) AS revenue_share_pct,
+        COUNT(DISTINCT CASE WHEN customer_id != 'GUEST' THEN customer_id END) AS identified_customers,
+        ROUND(SUM(CASE WHEN customer_id = 'GUEST' THEN total_amount ELSE 0 END) * 100.0 / NULLIF(SUM(total_amount), 0), 2) AS guest_revenue_share_pct
+    FROM fact_store_transactions
+    GROUP BY country
+    ORDER BY total_net_revenue DESC;
+    """
+    df_country = con.execute(country_query).df()
+    print(f"[Phase 2] Store-wide country breakdown query executed ({len(df_country)} countries).")
     
     con.close()
     
     return {
         "cohort": df_cohort,
         "rfm": df_rfm,
-        "trends": df_trends
+        "trends": df_trends,
+        "country": df_country
     }
 
 

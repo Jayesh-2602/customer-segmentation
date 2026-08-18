@@ -1,7 +1,7 @@
 # Data Cleaning & Sequential Transformation Funnel
 
 **Dataset:** UCI Online Retail II  
-**Generated:** 2026-08-18 11:35:25  
+**Generated:** 2026-08-18 12:12:08  
 **Output Targets:**
 1. **Store-Level Commercial Transactions:** `data/processed/cleaned_retail_all.parquet` (1,027,016 rows)
 2. **Customer-Attributed Transactions:** `data/processed/cleaned_retail.parquet` (797,815 rows)

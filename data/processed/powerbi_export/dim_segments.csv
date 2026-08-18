@@ -1,0 +1,5 @@
+segment_name,priority_tier,target_action,persona_description
+Champions / VIP,1,VIP Loyalty Rewards & Early Drops,"High Frequency, Heavy Spend, Low Recency"
+Potential Loyalists,2,Cross-Sell & Incentive Discounts,"Moderate Recency, Consistent Repeat Purchases"
+At-Risk / Lapsed,3,Win-Back Email & 20% Reactivation Offer,"High Historical Spend, High Recency (>250 days)"
+Hibernating / Lost,4,Low-Cost Automated Lifecycle Campaigns,"Highest Recency, Lowest Historical Spend"

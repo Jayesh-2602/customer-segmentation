@@ -26,8 +26,10 @@ wheels/
 # Data & Database
 data/online_retail_II.csv
 data/*.zip
-data/retail.duckdb.wal
-data/retail.duckdb.tmp
+data/*.duckdb*
+data/processed/*.parquet
+data/processed/powerbi_export/*.parquet
+data/processed/powerbi_export/*sample*.csv
 
 # Environments & IDE
 .vscode/
@@ -36,5 +38,8 @@ data/retail.duckdb.tmp
 *.swo
 .DS_Store
 
-# Logs
-*.log
+# ML & Training Logs
+catboost_info/
+lightning_logs/
+wandb/
+mlruns/

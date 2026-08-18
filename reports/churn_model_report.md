@@ -32,19 +32,19 @@ To guarantee absolute methodological validity:
 
 | Evaluation Metric | CatBoost Classifier | Logistic Regression Baseline | Relative Lift / Advantage |
 | :--- | :--- | :--- | :--- |
-| **ROC-AUC** | **0.8845** | 0.8720 | **+1.25%** |
-| **PR-AUC (Avg Precision)** | **0.9391** | 0.9328 | **+0.62%** |
-| **F1-Score** | **0.8576** | 0.8232 | **+3.43%** |
-| **Precision** | **0.8389** | 0.8793 | **+-4.04%** |
-| **Recall** | **0.8771** | 0.7739 | Balanced Tradeoff |
-| **Accuracy** | **0.8084** | 0.7814 | Superior |
-| **Brier Score Loss** | **0.1304** | 0.1478 | Lower (Better Calibrated) |
+| **ROC-AUC** | **0.8848** | 0.8716 | **+1.32%** |
+| **PR-AUC (Avg Precision)** | **0.9394** | 0.9302 | **+0.92%** |
+| **F1-Score** | **0.8647** | 0.8278 | **+3.69%** |
+| **Precision** | **0.8347** | 0.8723 | **+-3.75%** |
+| **Recall** | **0.8968** | 0.7876 | Balanced Tradeoff |
+| **Accuracy** | **0.8154** | 0.7844 | Superior |
+| **Brier Score Loss** | **0.1305** | 0.1443 | Lower (Better Calibrated) |
 
 ---
 
 ## 3. Data Leakage Sanity Check
 
-* **Test ROC-AUC:** `0.8845`
+* **Test ROC-AUC:** `0.8848`
 * **Evaluation:** ROC-AUC is within realistic expectations (0.70 - 0.92), confirming no deterministic lookahead features or label leakage.
 * **Findings:** In historical non-contractual e-commerce, true predictive AUC values typically fall between $0.78$ and $0.88$. A score in this range proves that the model captures genuine behavioral dynamics without memorizing lookahead artifacts.
 
@@ -52,10 +52,10 @@ To guarantee absolute methodological validity:
 
 ## 4. CatBoost Confusion Matrix Breakdown
 
-* **True Negatives (Retained identified correctly):** 232
-* **False Positives (Retained misclassified as Churned):** 111
-* **False Negatives (Churned misclassified as Retained):** 81
-* **True Positives (Churned identified correctly):** 578
+* **True Negatives (Retained identified correctly):** 226
+* **False Positives (Retained misclassified as Churned):** 117
+* **False Negatives (Churned misclassified as Retained):** 68
+* **True Positives (Churned identified correctly):** 591
 
 ---
 
@@ -63,16 +63,16 @@ To guarantee absolute methodological validity:
 
 | Feature Name | Importance Share (%) | Behavioral Dynamics & Business Interpretation |
 | :--- | :--- | :--- |
-| segment_name | 45.55% |
-| recency_days_obs | 7.02% |
-| avg_order_value_obs | 6.44% |
-| monetary_net_obs | 6.28% |
-| tenure_days_obs | 5.29% |
-| recency_to_tenure_ratio | 5.00% |
-| unique_skus_obs | 4.98% |
-| orders_last_90d | 4.38% |
-| recent_activity_share | 4.20% |
-| frequency_orders_obs | 3.59% |
+| segment_name | 61.15% |
+| recency_days_obs | 7.36% |
+| orders_last_90d | 4.55% |
+| recent_activity_share | 4.17% |
+| avg_order_value_obs | 4.10% |
+| recency_to_tenure_ratio | 4.08% |
+| tenure_days_obs | 3.54% |
+| frequency_orders_obs | 3.23% |
+| monetary_net_obs | 3.00% |
+| unique_skus_obs | 2.48% |
 
 ### Key Drivers Explained:
 1. **`recency_days_obs` & `recency_to_tenure_ratio`:** Days elapsed since last order is the single most dominant predictor. When recency approaches or exceeds historical tenure, churn probability spikes dramatically.
